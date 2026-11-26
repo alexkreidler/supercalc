@@ -4,7 +4,7 @@ import ReactDOM from "react-dom";
 import "./styles.css";
 import styles from "./editor.module.css";
 import cn from "classnames";
-import { evaluate, round, simplify } from "mathjs";
+import { evaluate, round, simplify, median, std } from "mathjs";
 // import { parse } from "path";
 
 const examples = [
@@ -33,6 +33,22 @@ f(x) = 3cos(4x)+2sin(2x)+2
 
 f(z)`
 ];
+// Turn "4,554,800.00" or "$1,200" into plain numbers mathjs understands.
+// Only matches proper thousands grouping (1-3 digits, then groups of exactly 3),
+// so "f(pi, 3)" and "max(1, 2)" are left alone.
+function stripNumberFormatting(s) {
+  return s
+    .replace(/\$(?=\d)/g, "")
+    .replace(/\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b/g, m => m.replace(/,/g, ""));
+}
+
+function toNumber(v) {
+  if (typeof v === "number") return isFinite(v) ? v : null;
+  if (v && typeof v === "object" && v.isBigNumber) return v.toNumber();
+  if (v && typeof v === "object" && v.isFraction) return v.valueOf();
+  return null;
+}
+
 function App() {
   let [precision, setPrecision] = useState(3);
   let [text, setText] = useState("");
@@ -57,6 +73,45 @@ function App() {
     } else {
       return <p>{i.toString()}</p>;
     }
+  }
+
+  function lineNumbers(s) {
+    try {
+      let res = evaluate(s);
+      if (res === undefined) return [];
+      let entries = res.entries ? res.entries : [res];
+      return entries.map(toNumber).filter(n => n !== null);
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function renderStats(s) {
+    let nums = lineNumbers(s);
+    if (nums.length === 0) return null;
+    let sum = nums.reduce((a, b) => a + b, 0);
+    let fmt = n => round(n, precision).toLocaleString(undefined, {
+      maximumFractionDigits: 20
+    });
+    let stats = [
+      ["Count", nums.length],
+      ["Sum", fmt(sum)],
+      ["Avg", fmt(sum / nums.length)],
+      ["Median", fmt(median(nums))],
+      ["Min", fmt(Math.min(...nums))],
+      ["Max", fmt(Math.max(...nums))]
+    ];
+    if (nums.length > 1) stats.push(["Std dev", fmt(std(nums))]);
+    return (
+      <div className={styles.stats}>
+        {stats.map(([k, v]) => (
+          <div key={k}>
+            <span className={styles.statLabel}>{k}</span>
+            <span className={styles.statValue}>{v}</span>
+          </div>
+        ))}
+      </div>
+    );
   }
 
   function renderRes(s) {
@@ -87,7 +142,7 @@ function App() {
     let z = [];
     for (let line of text.split("\n")) {
       try {
-        let r = simplify(line);
+        let r = simplify(stripNumberFormatting(line));
 
         if (!r || !r.fn) {
           continue;
@@ -121,7 +176,10 @@ function App() {
         </div>
         <div className={cn(styles.pane)}>
           <h3>Ouput</h3>
-          <div className={styles.output}>{renderRes(text)}</div>
+          <div className={styles.output}>
+            {renderRes(stripNumberFormatting(text))}
+          </div>
+          {renderStats(stripNumberFormatting(text))}
         </div>
       </div>
       <div className={styles.tools}>
